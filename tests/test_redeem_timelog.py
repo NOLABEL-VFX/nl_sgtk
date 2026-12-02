@@ -12,6 +12,13 @@ TASK = {"type": "Task", "id": 80, "name": "Production"}
 TARGET_PROJECT = {"type": "Project", "id": 90, "name": "00_IN_HOUSE"}
 
 
+def test_redeemed_value_field_matches_flow_schema_code():
+    """Use the configured Flow schema field for source and allocation values."""
+    assert api.REDEEMED_VALUE_FIELD == "sg_reedemed_value"
+    assert api.REDEEMED_VALUE_FIELD in api.FIELDS
+    assert "sg_reedeemed_value" not in api.FIELDS
+
+
 class FakeShotgun:
     """Apply small Flow batches atomically to an in-memory TimeLog table."""
 

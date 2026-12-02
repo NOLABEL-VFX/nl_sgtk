@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.1.1 - 2026-12-02
+
+- Fix the Hours Off balance field mapping to match Flow's configured TimeLog
+  schema, so balance reads, allocations and source updates use the right field.
+
 ## 1.9.1.0 - 2026-11-25
 
 - Remove the `python-dateutil` dependency. Hours Off timestamp handling now
