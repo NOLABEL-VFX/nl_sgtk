@@ -173,7 +173,8 @@ must use `nl_sgtk.redeem_timelog`; do not mix the two write protocols.
   local date (Europe/Warsaw in production), and the current preview
   fingerprint. It prepares zero-duration
   child TimeLogs, stores positive usage in `sg_reedeemed_value`, decrements the
-  source value, and appends source links in `sg_reedeemed_additional_timelogs`.
+  source value in `sg_reedemed_value`, and appends source links in
+  `sg_reedeemed_additional_timelogs`.
   Use a fresh canonical UUID per user submission; retry uncertain requests only
   with the same UUID. Stale previews raise `BalanceChanged` with a new snapshot.
   Uncertain writes must be inspected by UUID; never retry with a new UUID.

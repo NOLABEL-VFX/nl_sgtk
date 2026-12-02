@@ -15,7 +15,7 @@ from uuid import UUID
 from . import hours_off as rules
 
 
-REDEEMED_VALUE_FIELD = "sg_reedeemed_value"
+REDEEMED_VALUE_FIELD = "sg_reedemed_value"
 REDEEMED_LINK_FIELD = "sg_reedeemed_additional_timelogs"
 REDEEM_ID_FIELD = "sg_reedeemed_id"
 METADATA_KEY = "redeem_timelog"
