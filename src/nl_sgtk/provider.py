@@ -150,6 +150,53 @@ class NlSgtkProvider:
                                    "source": self.name})
         return result
 
+    def find_pipeline_steps(
+        self, entity: Any, step_code: str,
+    ) -> List[Mapping[str, Any]]:
+        """Resolve a Step code for the linked entity type in Flow."""
+        if isinstance(entity, Mapping):
+            entity_type = entity.get("type")
+            entity_id = entity.get("id")
+        else:
+            entity_type = getattr(entity, "type", None)
+            entity_id = getattr(entity, "id", None)
+        _launch_link(entity_type, entity_id)
+        if not isinstance(step_code, str) or not step_code.strip():
+            raise ValueError("Pipeline Step code must be a non-empty string")
+        step_code = step_code.strip()
+
+        sg, _ = self._connection()
+        rows = sg.find(
+            "Step",
+            [
+                ["entity_type", "is", entity_type],
+                ["code", "is", step_code],
+            ],
+            ["code", "entity_type"],
+            order=[{"field_name": "id", "direction": "asc"}],
+        ) or []
+        result = []
+        for row in rows:
+            code = row.get("code")
+            linked_entity_type = row.get("entity_type")
+            if (not isinstance(code, str)
+                    or not isinstance(linked_entity_type, str)):
+                continue
+            if (code.strip().casefold() != step_code.casefold()
+                    or linked_entity_type.strip() != entity_type):
+                continue
+            try:
+                step_link = _launch_link("Step", row.get("id"))
+            except ValueError:
+                continue
+            result.append({
+                "id": step_link["id"],
+                "code": code.strip(),
+                "entity_type": linked_entity_type.strip(),
+                "source": self.name,
+            })
+        return result
+
     def find_tasks_for_entity(
         self, entity: Any, step_id: int, role: str,
     ) -> List[Mapping[str, Any]]:

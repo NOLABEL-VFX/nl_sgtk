@@ -468,6 +468,38 @@ def test_task_role_lookup_scopes_by_entity_step_and_content_role() -> None:
     ]}
 
 
+def test_pipeline_step_lookup_scopes_by_code_and_entity_type() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    sg = Mock()
+    sg.find.return_value = [
+        {"id": 1391, "code": "Sequencer", "entity_type": "Sequence"},
+        {"id": 1392, "code": "Sequencer", "entity_type": "Shot"},
+        {"id": 1393, "code": "Other", "entity_type": "Sequence"},
+    ]
+    provider = NlSgtkProvider(sg, {"id": 10})
+
+    result = provider.find_pipeline_steps(
+        SimpleNamespace(type="Sequence", id=80), "Sequencer",
+    )
+
+    assert result == [{
+        "id": 1391,
+        "code": "Sequencer",
+        "entity_type": "Sequence",
+        "source": "nl_sgtk",
+    }]
+    assert sg.find.call_args.args == (
+        "Step",
+        [["entity_type", "is", "Sequence"], ["code", "is", "Sequencer"]],
+        ["code", "entity_type"],
+    )
+    assert sg.find.call_args.kwargs == {"order": [
+        {"field_name": "id", "direction": "asc"},
+    ]}
+
+
 def test_task_role_lookup_rejects_invalid_scope_before_connection() -> None:
     from types import SimpleNamespace
 

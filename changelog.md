@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.11.0.0 - 2026-12-21
+
+- Resolve symbolic Pipeline Step codes against Flow Steps by entity type,
+  allowing Core Sequence Task lookups to use `sequence.step.SEQUENCER`.
+- Keep numeric Step ID Task lookups compatible.
+
 ## 1.10.0.0 - 2026-12-21
 
 - Implement Core's read-only Task lookup provider contract. Resolve Task
