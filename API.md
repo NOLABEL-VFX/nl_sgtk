@@ -582,6 +582,10 @@ and must not be shared concurrently by callers.
 with `entity`, `relationship_type`, `direction` and `source`. Sequence `shots`
 and `sg_scenes` are distinct relations; querying Shots never expands Scenes.
 Studio-specific membership and dependency fields remain in this adapter.
+`find_pipeline_steps(entity, step_code)` resolves a configured Step code to
+Flow Step records for the exact entity type and returns `id`, `code`,
+`entity_type` and `source`. Core uses this capability for symbolic Step codes
+such as `sequence.step.SEQUENCER`; Step IDs are not embedded in Core enums.
 `find_tasks_for_entity(entity, step_id, role)` is a read-only implementation
 of Core's optional Task lookup protocol. It queries only Tasks linked to the
 exact entity and Flow Step ID. Within that scope, Task content must follow
@@ -591,6 +595,16 @@ result includes `id`, `project_id`, `entity_type`, `entity_id`, `step_id`,
 `step_name`, `role`, `name` and `source`. Duplicate matches are preserved so
 Core can raise `AmbiguousTaskError`; no match returns `[]`. This method never
 creates or updates Tasks.
+Core callers may pass a symbolic code:
+
+```python
+session.tasks.for_entity(
+    entity, step=sequence.step.SEQUENCER, role="comp",
+)
+```
+
+The existing `step_id=` form remains supported for callers that already have
+a Flow ID.
 `find_references(context, request)` supplies Version-backed `version` and
 `publish` references. With a Step it queries that Step on the same entity;
 without a Step it queries the session's exact Task. Project/entity filters are
