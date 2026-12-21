@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.0.0 - 2026-12-21
+
+- Implement Core's read-only Task lookup provider contract. Resolve Task
+  candidates by exact entity, Pipeline Step ID and role suffix in Task content.
+- Preserve duplicate matches for Core to report as ambiguous. The provider
+  does not create or update tracker Tasks.
+
 ## 1.9.1.1 - 2026-12-02
 
 - Fix the Hours Off balance field mapping to match Flow's configured TimeLog

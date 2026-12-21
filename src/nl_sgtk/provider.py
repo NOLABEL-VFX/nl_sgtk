@@ -150,6 +150,81 @@ class NlSgtkProvider:
                                    "source": self.name})
         return result
 
+    def find_tasks_for_entity(
+        self, entity: Any, step_id: int, role: str,
+    ) -> List[Mapping[str, Any]]:
+        """Find Tasks for one entity, Pipeline Step ID and role key.
+
+        Task content follows ``<Step code>-<role>``. Entity and Step
+        links scope the lookup; content only identifies the role within them.
+        Duplicate matches are preserved for Core to report as ambiguous.
+        """
+        if isinstance(entity, Mapping):
+            entity_type = entity.get("type")
+            entity_id = entity.get("id")
+        else:
+            entity_type = getattr(entity, "type", None)
+            entity_id = getattr(entity, "id", None)
+        entity_link = _launch_link(entity_type, entity_id)
+        if (not isinstance(step_id, int) or isinstance(step_id, bool)
+                or step_id <= 0):
+            raise ValueError("Pipeline Step ID must be a positive integer")
+        role_key = _normalize_task_role(role)
+        if not role_key:
+            raise ValueError("Task role must be a non-empty role key")
+
+        sg, _ = self._connection()
+        step = sg.find_one(
+            "Step", [["id", "is", step_id]], ["code", "short_name"],
+        ) or {}
+        step_name = step.get("code") or step.get("short_name")
+        if not isinstance(step_name, str) or not step_name.strip():
+            return []
+        prefix = step_name.strip() + "-"
+        rows = sg.find(
+            "Task",
+            [
+                ["entity", "is", entity_link],
+                ["step", "is", {"type": "Step", "id": step_id}],
+            ],
+            ["content", "project", "entity", "step"],
+            order=[
+                {"field_name": "content", "direction": "asc"},
+                {"field_name": "id", "direction": "asc"},
+            ],
+        ) or []
+        result = []
+        for row in rows:
+            content = row.get("content")
+            if (not isinstance(content, str)
+                    or content[:len(prefix)].casefold() != prefix.casefold()):
+                continue
+            candidate_role = _normalize_task_role(content[len(prefix):])
+            if candidate_role != role_key:
+                continue
+            try:
+                task_link = _launch_link("Task", row.get("id"))
+                project_link = _launch_row_link(row, "project", "Project")
+                linked_entity = _launch_row_link(row, "entity")
+                linked_step = _launch_row_link(row, "step", "Step")
+            except ValueError:
+                continue
+            if (linked_entity != entity_link
+                    or linked_step["id"] != step_id):
+                continue
+            result.append({
+                "id": task_link["id"],
+                "name": content,
+                "project_id": project_link["id"],
+                "entity_type": linked_entity["type"],
+                "entity_id": linked_entity["id"],
+                "step_id": linked_step["id"],
+                "step_name": step_name,
+                "role": candidate_role,
+                "source": self.name,
+            })
+        return result
+
     def find_references(
         self, context: Any, request: Mapping[str, Any],
     ) -> List[Mapping[str, Any]]:
@@ -1122,6 +1197,17 @@ def _launch_link(entity_type: str, entity_id: int) -> Dict[str, Any]:
     ):
         raise ValueError("Launch entity ID must be a positive integer")
     return {"type": entity_type, "id": entity_id}
+
+
+def _normalize_task_role(value: Any) -> str:
+    """Normalize a Task role suffix or API key to a stable slug."""
+
+    if not isinstance(value, str):
+        return ""
+    role = re.sub(r"\s+", "_", value.strip().casefold())
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", role):
+        return ""
+    return role
 
 
 def _launch_row_link(

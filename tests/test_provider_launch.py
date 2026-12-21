@@ -425,6 +425,64 @@ def test_tasks_respect_exact_link_and_normalize(
     ]
 
 
+def test_task_role_lookup_scopes_by_entity_step_and_content_role() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    sg = Mock()
+    sg.find_one.return_value = {"code": "Sequencer", "short_name": "SEQR"}
+    sequence = {"type": "Sequence", "id": 80}
+    step = {"type": "Step", "id": 1391}
+    sg.find.return_value = [
+        {"id": 901, "content": "Sequencer-Comp", "project": PROJECT,
+         "entity": sequence, "step": step},
+        {"id": 902, "content": "Sequencer-Comp", "project": PROJECT,
+         "entity": sequence, "step": step},
+        {"id": 903, "content": "Sequencer-Layout", "project": PROJECT,
+         "entity": sequence, "step": step},
+        {"id": 904, "content": "Sequencer-Comp", "project": PROJECT,
+         "entity": {"type": "Sequence", "id": 81}, "step": step},
+        {"id": 905, "content": "Sequencer-Comp", "project": PROJECT,
+         "entity": sequence, "step": {"type": "Step", "id": 1392}},
+    ]
+    provider = NlSgtkProvider(sg, {"id": 10})
+
+    result = provider.find_tasks_for_entity(
+        SimpleNamespace(type="Sequence", id=80), 1391, "COMP",
+    )
+
+    assert [row["id"] for row in result] == [901, 902]
+    assert all(row["role"] == "comp" for row in result)
+    assert all(row["project_id"] == PROJECT["id"] for row in result)
+    assert sg.find_one.call_args.args == (
+        "Step", [["id", "is", 1391]], ["code", "short_name"],
+    )
+    assert sg.find.call_args.args == (
+        "Task",
+        [["entity", "is", sequence], ["step", "is", step]],
+        ["content", "project", "entity", "step"],
+    )
+    assert sg.find.call_args.kwargs == {"order": [
+        {"field_name": "content", "direction": "asc"},
+        {"field_name": "id", "direction": "asc"},
+    ]}
+
+
+def test_task_role_lookup_rejects_invalid_scope_before_connection() -> None:
+    from types import SimpleNamespace
+
+    provider = NlSgtkProvider()
+
+    with pytest.raises(ValueError, match="positive integer"):
+        provider.find_tasks_for_entity(
+            SimpleNamespace(type="Sequence", id=80), 0, "comp",
+        )
+    with pytest.raises(ValueError, match="role key"):
+        provider.find_tasks_for_entity(
+            SimpleNamespace(type="Sequence", id=80), 1391, " ",
+        )
+
+
 def test_current_user_is_normalized(launch: Any) -> None:
     provider, _sg = launch
     assert provider.current_user() == {
