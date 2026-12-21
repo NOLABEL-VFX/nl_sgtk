@@ -16,11 +16,15 @@ jobs:
           - windows-latest
           - ubuntu-latest
         python-version:
-          - "3.9"
           - "3.10"
           - "3.11"
           - "3.12"
           - "3.13"
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.9"
+          - os: windows-latest
+            python-version: "3.9"
 
     steps:
       - name: Check out repository
