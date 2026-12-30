@@ -205,3 +205,105 @@ Sources checked 2026-10-28:
 - [ComfyUI server and prompt routing](https://github.com/comfyanonymous/ComfyUI/blob/master/server.py)
 - [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 - [Fernet authenticated encryption](https://cryptography.io/en/latest/fernet/)
+
+## Delegated sessions
+
+A trusted backend can attach a worker to one approved browser session.
+The backend must derive the owner and unique attempt from its own job
+record and the audience from authenticated peer identity. Verify the
+active lease and authorize each operation independently of this library.
+Deliver both opaque bearer values over an authenticated private channel.
+Do not place them in a URL, command line, log or job history.
+
+```python
+# Trusted backend only. Each block runs in its corresponding handler.
+scope = dict(audience=peer_id, attempt=attempt_id, expected_user_id=owner)
+code = auth.issue_session_key(browser_cookie, **scope)
+handle = auth.exchange_session_key(code, **scope)
+with auth.authenticate_delegated(handle, **scope) as session:
+    perform_authorized_operation(session.sg)
+auth.revoke_delegation(**scope)
+```
+
+The single-use key expires after 60 seconds. Exchanging it verifies the
+parent session and atomically replaces the code with the new handle.
+The client is request-scoped and stays on the backend. Its browser_token
+is empty. Never set a cookie from this result. The application stores
+only a handle digest and encrypted binding in nl_web_delegations.
+Handles expire at the latest after session_lifetime and remain subject
+to the parent session's expiry, idle timeout, logout and Flow checks.
+A successful request counts as activity. Logout cannot recall an already
+returned client. Close the client at the end of each operation.
+
+Reissuing a key replaces earlier keys and handles in the same scope.
+On WebAuthenticationRequired pause protected operations and keep local
+work open. After the same user approves again, repeat issue and exchange.
+Always revoke the scope at job termination, including cancellation.
+Each backend instance must share the same registry, site, product and
+encryption key. Transport, job authorization and UI are application duties.
+
+## Automatic login in application processes
+
+A trusted launcher prepares a separate environment for each application
+instance. Give each instance its own private Unix socket, process namespace
+and key, even when two instances have the same owner or executable.
+Pass a new mapping to the child process. Never set credentials globally
+in a service, shared container image, shell profile or shared parent.
+
+| Child variable | Meaning |
+| --- | --- |
+| `NL_SGTK_SESSION_KEY` | Fresh URL-safe 32-byte random key encoded without padding. Valid only at the local broker for this instance. |
+| `NL_SGTK_USER_ID` | Expected positive numeric HumanUser ID from the authenticated launch. |
+| `NL_SGTK_APPLICATION` | Lowercase application label bound by the launcher. |
+| `NL_SGTK_SESSION_SOCKET` | Absolute private Unix socket path inside the application namespace. |
+
+The local key is distinct from the browser cookie, the one-use server code,
+the server handle and the upstream session token. Never export those four
+values. Restrict process inspection and exclude child environment dumps
+from diagnostics. The launcher must restrict which children can inherit
+its environment. Treat all code in one application process as trusted
+with respect to that instance.
+
+```python
+import nl_sgtk
+
+client, user = nl_sgtk.sgtk_login(raise_on_error=True)
+try:
+    current = client.context()
+    assert user["id"] == current["user"]["id"]
+    visible = client.find_tasks("Lighting")
+finally:
+    client.close()
+```
+
+The same `get_user()` call works in ordinary and delegated processes.
+`read_session_environment()` returns the unverified local parameters
+(`key`, `user_id`, `application`, `endpoint`) or None outside a managed launch.
+Do not print, persist or use these fields as proof of identity.
+`login_from_environment(mapping)` verifies only that mapping and never
+changes the process environment. A partial binding fails closed.
+No application login uses a Toolkit profile, shared cache, script identity
+or interactive browser. A process started with the binding stays in
+application mode even if its environment is subsequently cleared.
+
+The standard-library client in `src/nl_sgtk/session_env.py` can also be
+packaged as the embedded interpreter's `nl_sgtk` module. This profile
+supports `context()`, `get_user()`, `find_tasks(text)` and `task(id)`.
+It offers no generic RPC or writes. It requires no site URL in the guest.
+The server must authorize every read. A verified identity includes
+`type`, `id`, `name` and, when available, `_login`.
+
+### Local broker contract
+
+One connection carries one newline-terminated JSON object with fields
+`key`, `user_id`, `application` and `request`. The latter contains
+`op=context`, `op=tasks` with `search`, or `op=task` with `task_id`.
+The broker checks the private key, application and verified owner,
+then forwards only the permitted request to its authenticated peer.
+It verifies the active lease and owner per operation. The reply contains
+the numeric `user_id` and exactly one of `context`, `tasks` or `task`,
+or an `error` field. The broker closes the connection after the reply.
+Both directions are limited to 48 KiB. An error of `reauthorize` signals
+an expired session. Renew via the owning web app and retry an explicit
+read. The process may stay open. Revocation or closure of one instance
+must not change the authorization of any other instance.

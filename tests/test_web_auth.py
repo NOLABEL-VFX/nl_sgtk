@@ -436,3 +436,88 @@ def test_web_extra_is_loaded_only_when_constructing_authenticator(monkeypatch):
     assert callable(nl_sgtk.sgtk_login)
     with pytest.raises(ImportError, match="nl_sgtk\\[web\\]"):
         nl_sgtk.WebAuthenticator(encryption_key=b"unused")
+
+
+BINDING = dict(audience="client-a", attempt="start-1", expected_user_id=11)
+
+
+def test_one_time_exchange(auth, flow, tmp_path):
+    browser = signed_in(auth, flow).browser_token
+    code = auth.issue_session_key(browser, **BINDING)
+    with pytest.raises(nl_sgtk.WebAuthenticationRequired):
+        auth.authenticate_delegated(code, **BINDING)
+    for wrong in (dict(attempt="start-2"), dict(audience="client-b"),
+                  dict(expected_user_id=22)):
+        with pytest.raises(nl_sgtk.WebAuthenticationRequired):
+            auth.exchange_session_key(code, **{**BINDING, **wrong})
+    handle = auth.exchange_session_key(code, **BINDING)
+    with pytest.raises(nl_sgtk.WebAuthenticationRequired):
+        auth.exchange_session_key(code, **BINDING)
+    with pytest.raises(nl_sgtk.WebAuthenticationRequired):
+        auth.authenticate(handle)
+    with auth.authenticate_delegated(handle, **BINDING) as session:
+        assert session.identity.id == 11
+        assert session.browser_token == ""
+        assert not session.renewed
+    db = (tmp_path / "sessions.sqlite3").read_bytes()
+    for secret in (browser, code, handle, "flow-secret-alice"):
+        assert secret.encode() not in db
+    auth.logout(browser)
+    with pytest.raises(nl_sgtk.WebAuthenticationRequired):
+        auth.authenticate_delegated(handle, **BINDING)
+
+
+def test_scope_and_revocation(auth, flow):
+    alice = signed_in(auth, flow).browser_token
+    bob = signed_in(auth, flow, "bob").browser_token
+    with pytest.raises(nl_sgtk.WebIdentityMismatchError):
+        auth.issue_session_key(bob, **BINDING)
+    other = dict(BINDING, expected_user_id=22)
+    a = auth.issue_session_key(alice, **BINDING)
+    b = auth.issue_session_key(bob, **other)
+    h = auth.exchange_session_key(a, **BINDING)
+    with pytest.raises(nl_sgtk.WebAuthenticationRequired):
+        auth.authenticate_delegated(h, **other)
+    auth.revoke_delegation(**BINDING)
+    with pytest.raises(nl_sgtk.WebAuthenticationRequired):
+        auth.authenticate_delegated(h, **BINDING)
+    with auth.authenticate_delegated(
+        auth.exchange_session_key(b, **other), **other
+    ) as session:
+        assert session.identity.id == 22
+
+
+def test_reissue_and_timeout(auth, flow, monkeypatch):
+    cookie = signed_in(auth, flow).browser_token
+    code = auth.issue_session_key(cookie, **BINDING)
+    clock = web_auth.time.time()
+    monkeypatch.setattr(web_auth.time, "time", lambda: clock + 61)
+    with pytest.raises(nl_sgtk.WebAuthenticationRequired):
+        auth.exchange_session_key(code, **BINDING)
+    code = auth.issue_session_key(cookie, **BINDING)
+    old = auth.exchange_session_key(code, **BINDING)
+    code = auth.issue_session_key(cookie, **BINDING)
+    with pytest.raises(nl_sgtk.WebAuthenticationRequired):
+        auth.authenticate_delegated(old, **BINDING)
+    handle = auth.exchange_session_key(code, **BINDING)
+    flow.verify_hook = lambda: auth.revoke_delegation(**BINDING)
+    with pytest.raises(nl_sgtk.WebAuthenticationRequired):
+        auth.authenticate_delegated(handle, **BINDING)
+    assert flow.clients[-1].closed
+
+
+def test_one_winner(auth, flow):
+    cookie = signed_in(auth, flow).browser_token
+    code = auth.issue_session_key(cookie, **BINDING)
+    barrier = threading.Barrier(2, timeout=5)
+    flow.verify_hook = barrier.wait
+
+    def exchange():
+        try:
+            return auth.exchange_session_key(code, **BINDING)
+        except nl_sgtk.WebAuthenticationRequired:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(exchange) for _ in range(2)]
+        assert sum(bool(f.result()) for f in results) == 1
