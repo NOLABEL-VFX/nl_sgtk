@@ -147,7 +147,8 @@ def test_missing_single_field_disables_fallback(local, monkeypatch, name):
 
 
 @pytest.mark.parametrize("name,bad", [
-    ("NL_SGTK_SESSION_KEY", secrets.token_urlsafe(32)),
+    pytest.param("NL_SGTK_SESSION_KEY", secrets.token_urlsafe(32),
+                 id="foreign-key"),
     ("NL_SGTK_USER_ID", "42"),
     ("NL_SGTK_APPLICATION", "other"),
 ])
@@ -161,7 +162,8 @@ def test_swapped_credentials_not_cached(local, monkeypatch, name, bad):
 
 
 @pytest.mark.parametrize("payload", [
-    b"", b"[1]", b"{}", b"not-json", b"x" * 49153,
+    b"", b"[1]", b"{}", b"not-json",
+    pytest.param(b"x" * 49153, id="oversized-reply"),
     b'{"user_id":41,"context":{"user":{"id":42,"name":"Other"}}}',
     b'{"user_id":42,"context":{"user":{"id":41,"name":"Other"}}}',
     b'{"user_id":41,"context":{"user":{"id":41,"name":""}}}',

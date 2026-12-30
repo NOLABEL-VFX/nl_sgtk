@@ -270,7 +270,7 @@ def test_withdraw_is_same_day_only_and_restores_source_balance():
                for row in result["timelogs"])
     with pytest.raises(ValueError, match="creation day"):
         api.withdraw(sg, user=USER, redeem_id=redeem_id,
-                     today=today.replace(day=today.day + 1))
+                     today=today.fromordinal(today.toordinal() + 1))
 
 
 def test_withdrawable_sessions_lists_complete_today_sessions():
