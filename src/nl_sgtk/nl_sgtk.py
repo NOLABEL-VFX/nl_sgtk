@@ -5,10 +5,14 @@ import os
 import webbrowser
 import threading
 from functools import lru_cache
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from .nl_sgtk_version_check import notify_if_update_available
 from .user_cache import update_user_cache
+from . import session_env as _session_env
+from .session_env import (
+    ApplicationClient, TrackerAuthenticationError, TrackerSessionExpiredError,
+)
 
 import sgtk
 from shotgun_api3 import shotgun
@@ -18,10 +22,20 @@ from urllib.parse import parse_qs, urlparse
 log = logging.getLogger(__name__)
 
 # Keep a module version to align with setup.py
-__version__ = "1.12.0.0"
+__version__ = "1.12.0.1"
+
+_application_process = _session_env.configured()
+
+
+def _uses_application_session() -> bool:
+    # A dedicated child cannot silently switch to a different account
+    # if another dependency clears all credential variables after startup.
+    return _application_process or _session_env.configured()
+
 
 try:
-    notify_if_update_available(__version__)
+    if not _uses_application_session():
+        notify_if_update_available(__version__)
 except Exception as exc:
     log.debug("Version update check failed: %s", exc)
 
@@ -93,7 +107,7 @@ SCRIPT_NAME_ENV_VAR = "STUDIO_SCRIPT_NAME"
 SCRIPT_KEY_ENV_VAR = "STUDIO_SCRIPT_KEY"
 SHOTGRID_URL = os.environ.get(SHOTGRID_ENV_VAR)
 
-if not SHOTGRID_URL:
+if not SHOTGRID_URL and not _uses_application_session():
     raise RuntimeError(
         f"Please set the {SHOTGRID_ENV_VAR} environment variable for the ShotGrid link."
     )
@@ -437,14 +451,6 @@ def get_user():
     sg, user = sgtk_login()
     return user
 
-class TrackerAuthenticationError(ConnectionError):
-    """Authentication is unavailable, rejected or already being renewed."""
-
-
-class TrackerSessionExpiredError(TrackerAuthenticationError):
-    """A saved personal session was rejected; explicit renewal is needed."""
-
-
 _session_cache_lock = threading.Lock()
 _session_cache_epoch = 0
 _session_renewal_lock = threading.Lock()
@@ -476,6 +482,8 @@ def invalidate_session_cache() -> None:
 
 
 def _interactive_allowed(allow_interactive: Optional[bool] = None) -> bool:
+    if _uses_application_session():
+        return False
     if os.getenv("NL_SGTK_ALLOW_INTERACTIVE", "1").lower() in (
             "0", "false", "no"):
         return False
@@ -493,6 +501,9 @@ def ensure_sgtk_user(
     Return the default SGTK user if available.
     If no default user exists, trigger manual login (browser) and try again.
     """
+    if _uses_application_session():
+        raise TrackerAuthenticationError(
+            "Application sessions cannot use a saved Toolkit user")
     authenticator = sgtk.authentication.ShotgunAuthenticator()
 
     user = authenticator.get_default_user()
@@ -797,8 +808,13 @@ def sgtk_login(
     product: str = DEFAULT_PRODUCT,
     *, allow_interactive: Optional[bool] = None,
     raise_on_error: bool = False,
-) -> Tuple[Optional[shotgun.Shotgun], Optional[Dict[str, Any]]]:
-    """Return independent copies of a successful cached login.
+) -> Tuple[Optional[Union[shotgun.Shotgun, ApplicationClient]],
+           Optional[Dict[str, Any]]]:
+    """Use a scoped application session or an independent ordinary login.
+
+    When an application binding is present, verify it through the local
+    broker on every call. Return an ApplicationClient with scoped reads.
+    Never fall back to a desktop login, script account or cached session.
 
     Args:
         base_url: Flow site to authenticate against.
@@ -822,6 +838,8 @@ def sgtk_login(
         Invalidating a session retires the cached source for future calls;
         existing client copies remain caller-owned.
     """
+    if _uses_application_session():
+        return _session_env.sgtk_login(raise_on_error=raise_on_error)
     try:
         sg, user = _sgtk_login_cached(
             base_url=base_url, product=product,

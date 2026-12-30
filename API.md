@@ -257,6 +257,24 @@ path channels, exact Task/Project, author and Group tags) and
 ownership returns all candidates; directory or filename-only guesses do not
 select a Task. `fetch_task()` includes the project's `sg_structure_map`.
 
+### Application session environment
+
+- `read_session_environment(environment=None)` returns a redacted
+  `SessionEnvironment` or `None` if no binding is configured. The values
+  are unverified launch hints. Never print or log the local key.
+- `login_from_environment(environment=None)` requires a verified owner.
+  It returns `(ApplicationClient, HumanUser)` or raises
+  `TrackerAuthenticationError`. Expiry raises `TrackerSessionExpiredError`.
+- `sgtk_login()` and `get_user()` use the private application broker
+  automatically when the launcher supplies a session. Partial or rejected
+  bindings never select another identity. Calls bypass the ordinary login
+  and profile caches. The strict and legacy failure modes are unchanged.
+- `ApplicationClient` supports `context()`, `get_user()`, `find_tasks(search)`,
+  `task(task_id)` and `close()`. Broader ShotGrid client methods require
+  an ordinary login. See [process variables and the broker contract](docs/web_auth.md#automatic-login-in-application-processes).
+
+### Ordinary login and compatibility
+
 - `sgtk_login(base_url=SHOTGRID_URL, product=DEFAULT_PRODUCT, *,
   allow_interactive=None, raise_on_error=False)`
   - Returns `(sg, user)` on success, `(None, None)` on failure.

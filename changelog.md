@@ -1,6 +1,13 @@
 # Changelog
 
-## 1.12.0.0 - Unreleased
+## 1.12.0.1 - 2026-12-30
+
+- Managed applications sign in automatically with a separate local
+  session key and verified user for each process. A missing, expired
+  or mismatched binding cannot switch to another account. Ordinary
+  environments retain the existing login flow.
+- Embedded applications can read the authorized context and tasks
+  without installing Toolkit or storing a browser credential.
 
 - Web adapters can issue one-use keys for an authenticated worker and
   verify the initiating user's current Flow permissions on each request.

@@ -1068,8 +1068,12 @@ class NlSgtkProvider:
         # Explicit injected clients remain supported by existing adapters.
         if self._sg is not None:
             return self._sg, dict(self._user or {})
-        from .nl_sgtk import _session_cache_generation, sgtk_login
+        from .nl_sgtk import (
+            _session_cache_generation, _uses_application_session, sgtk_login,
+        )
 
+        if _uses_application_session():
+            return sgtk_login(allow_interactive=False, raise_on_error=True)
         generation = _session_cache_generation()
         connection = getattr(self._connections, "value", None)
         if (connection is None

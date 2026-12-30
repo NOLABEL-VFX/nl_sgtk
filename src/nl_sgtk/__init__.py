@@ -1,5 +1,11 @@
 from . import nl_sgtk as _nl_sgtk
 from .nl_sgtk import *  # noqa: F401,F403
+from .session_env import (  # noqa: F401
+    ApplicationClient,
+    SessionEnvironment,
+    login_from_environment,
+    read_session_environment,
+)
 from . import hours_off as hours_off  # noqa: F401
 from . import redeem_timelog as redeem_timelog  # noqa: F401
 from .core import Task, get_task  # noqa: F401
