@@ -193,6 +193,16 @@ class WebAuthenticator:
                 )
             """)
 
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS nl_web_delegations (
+                    binding TEXT PRIMARY KEY,
+                    digest TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 0,
+                    expires REAL NOT NULL,
+                    sealed BLOB NOT NULL
+                )
+            """)
+
     def _key(self, browser_token: Optional[str]) -> Optional[str]:
         if (not isinstance(browser_token, str) or not browser_token
                 or len(browser_token) > 4096):
@@ -371,7 +381,17 @@ class WebAuthenticator:
         cause reauthentication. An expected user can pin queued work to its
         original owner; a different account is rejected, never substituted.
         """
-        key = self._key(browser_token)
+        return self._resolve(
+            self._key(browser_token), browser_token, expected_user_id,
+            browser_open_callback, keep_waiting_callback,
+        )
+
+    def _resolve(
+        self, key: Optional[str], browser_token: Optional[str],
+        expected_user_id: Optional[int],
+        browser_open_callback: Optional[Callable[[str], Any]],
+        keep_waiting_callback: Optional[Callable[[], bool]],
+    ) -> WebSession:
         record = self._record(key)
         reason = "missing" if not browser_token else "unknown"
         if record:
@@ -430,6 +450,116 @@ class WebAuthenticator:
             keep_waiting_callback=keep_waiting_callback,
             expected_user_id=expected_user_id,
         )
+
+    def _binding(self, audience: str, attempt: str, owner: int) -> str:
+        if (type(owner) is not int or owner <= 0
+                or any(not isinstance(s, str) or not s.strip()
+                       or len(s) > 160 for s in (audience, attempt))):
+            raise ValueError("Invalid delegation context")
+        return hashlib.sha256(json.dumps([
+            self.base_url, self.product, owner, audience, attempt,
+        ]).encode()).hexdigest()
+
+    def issue_session_key(
+        self, browser_token: str, *, audience: str, attempt: str,
+        expected_user_id: int,
+    ) -> str:
+        """Issue one 60-second key after checking the originating user."""
+        binding = self._binding(audience, attempt, expected_user_id)
+        with self.authenticate(
+            browser_token, expected_user_id=expected_user_id,
+        ):
+            parent = self._key(browser_token)
+        code = secrets.token_urlsafe(32)
+        digest = self._key(code)
+        now = time.time()
+        sealed = self._cipher.encrypt(json.dumps([
+            binding, digest, parent, now + 60,
+        ]).encode())
+        with self._lock, self._db:
+            self._db.execute(
+                "DELETE FROM nl_web_delegations WHERE expires <= ?", (now,),
+            )
+            self._db.execute(
+                "INSERT OR REPLACE INTO nl_web_delegations "
+                "(binding, digest, expires, sealed) VALUES (?, ?, ?, ?)",
+                (binding, digest, now + 60, sealed),
+            )
+        return code
+
+    def _parent(
+        self, handle: str, binding: str, *, active: bool,
+    ) -> Tuple[str, float]:
+        from cryptography.fernet import InvalidToken
+        digest = self._key(handle)
+        with self._lock:
+            row = self._db.execute(
+                "SELECT sealed FROM nl_web_delegations "
+                "WHERE binding = ? AND digest = ? AND active = ?",
+                (binding, digest, int(active)),
+            ).fetchone()
+        if row:
+            try:
+                payload = json.loads(self._cipher.decrypt(row["sealed"]))
+                scope, key, parent, expires = payload
+                if (scope == binding and key == digest
+                        and expires > time.time()):
+                    return parent, expires
+            except (InvalidToken, ValueError, TypeError):
+                pass
+        raise WebAuthenticationRequired("invalid")
+
+    def exchange_session_key(
+        self, code: str, *, audience: str, attempt: str,
+        expected_user_id: int,
+    ) -> str:
+        """Atomically exchange a one-use code for a scoped handle."""
+        binding = self._binding(audience, attempt, expected_user_id)
+        parent, deadline = self._parent(code, binding, active=False)
+        with self._resolve(parent, "", expected_user_id, None, None):
+            handle = secrets.token_urlsafe(32)
+        digest = self._key(handle)
+        now = time.time()
+        expires = now + self.session_lifetime
+        sealed = self._cipher.encrypt(json.dumps([
+            binding, digest, parent, expires,
+        ]).encode())
+        with self._lock, self._db:
+            changed = self._db.execute(
+                "UPDATE nl_web_delegations SET active = 1, digest = ?, "
+                "sealed = ?, expires = ? WHERE binding = ? AND digest = ? "
+                "AND active = 0 AND expires > ? AND ? > ?",
+                (digest, sealed, expires, binding, self._key(code),
+                 now, deadline, now),
+            ).rowcount
+        if changed != 1:
+            raise WebAuthenticationRequired("revoked")
+        return handle
+
+    def authenticate_delegated(
+        self, handle: str, *, audience: str, attempt: str,
+        expected_user_id: int,
+    ) -> WebSession:
+        """Verify the original account for one backend operation."""
+        binding = self._binding(audience, attempt, expected_user_id)
+        parent, _ = self._parent(handle, binding, active=True)
+        session = self._resolve(parent, "", expected_user_id, None, None)
+        try:
+            self._parent(handle, binding, active=True)
+        except Exception:
+            session.close()
+            raise
+        return session
+
+    def revoke_delegation(
+        self, *, audience: str, attempt: str, expected_user_id: int,
+    ) -> None:
+        """Invalidate the pending code or active handle for this attempt."""
+        binding = self._binding(audience, attempt, expected_user_id)
+        with self._lock, self._db:
+            self._db.execute(
+                "DELETE FROM nl_web_delegations WHERE binding = ?", (binding,),
+            )
 
     def logout(self, browser_token: Optional[str]) -> None:
         """Revoke this app session; the adapter must also clear its cookie."""

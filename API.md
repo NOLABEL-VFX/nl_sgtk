@@ -7,6 +7,14 @@ update checker treats an omitted build as zero, so `1.0.0` and `1.0.0.0`
 compare equally. The provider protocol remains 1.0. See sibling
 `nl_core/VERSIONING.md` for coordinated build commands.
 
+## Web session delegation (1.12.0.0)
+
+WebAuthenticator supports issue_session_key, exchange_session_key,
+authenticate_delegated and revoke_delegation. Each method requires
+keyword arguments audience, attempt and expected_user_id. See the
+[delegation lifecycle](docs/web_auth.md#delegated-sessions) for binding,
+expiry and revocation requirements.
+
 ## Publication manifests (0.16)
 
 `ShotgunPublish.publish(..., registration="auto")` now completes geometry-only

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.12.0.0 - Unreleased
+
+- Web adapters can issue one-use keys for an authenticated worker and
+  verify the initiating user's current Flow permissions on each request.
+- Existing login calls remain compatible. The optional web backend
+  creates one additional SQLite table on initialization.
+
 ## 1.11.0.0 - 2026-12-21
 
 - Resolve symbolic Pipeline Step codes against Flow Steps by entity type,

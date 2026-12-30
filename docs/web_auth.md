@@ -205,3 +205,39 @@ Sources checked 2026-10-28:
 - [ComfyUI server and prompt routing](https://github.com/comfyanonymous/ComfyUI/blob/master/server.py)
 - [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 - [Fernet authenticated encryption](https://cryptography.io/en/latest/fernet/)
+
+## Delegated sessions
+
+A trusted backend can attach a worker to one approved browser session.
+The backend must derive the owner and unique attempt from its own job
+record and the audience from authenticated peer identity. Verify the
+active lease and authorize each operation independently of this library.
+Deliver both opaque bearer values over an authenticated private channel.
+Do not place them in a URL, command line, log or job history.
+
+```python
+# Trusted backend only. Each block runs in its corresponding handler.
+scope = dict(audience=peer_id, attempt=attempt_id, expected_user_id=owner)
+code = auth.issue_session_key(browser_cookie, **scope)
+handle = auth.exchange_session_key(code, **scope)
+with auth.authenticate_delegated(handle, **scope) as session:
+    perform_authorized_operation(session.sg)
+auth.revoke_delegation(**scope)
+```
+
+The single-use key expires after 60 seconds. Exchanging it verifies the
+parent session and atomically replaces the code with the new handle.
+The client is request-scoped and stays on the backend. Its browser_token
+is empty. Never set a cookie from this result. The application stores
+only a handle digest and encrypted binding in nl_web_delegations.
+Handles expire at the latest after session_lifetime and remain subject
+to the parent session's expiry, idle timeout, logout and Flow checks.
+A successful request counts as activity. Logout cannot recall an already
+returned client. Close the client at the end of each operation.
+
+Reissuing a key replaces earlier keys and handles in the same scope.
+On WebAuthenticationRequired pause protected operations and keep local
+work open. After the same user approves again, repeat issue and exchange.
+Always revoke the scope at job termination, including cancellation.
+Each backend instance must share the same registry, site, product and
+encryption key. Transport, job authorization and UI are application duties.
